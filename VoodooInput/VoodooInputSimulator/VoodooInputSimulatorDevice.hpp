@@ -126,6 +126,14 @@ private:
     AbsoluteTime start_timestamp {};
     OSData* new_get_report_buffer {nullptr};
     bool touch_active[15] {false};
+    bool tap_drag_prev_active {false};
+    bool tap_drag_had_first_tap {false};
+    bool tap_drag_armed {false};
+    bool tap_drag_active {false};
+    UInt64 tap_drag_down_ms {0};
+    UInt64 tap_drag_up_ms {0};
+    UInt32 tap_drag_start_x {0};
+    UInt32 tap_drag_start_y {0};
     IOWorkLoop* work_loop {nullptr};
     IOCommandGate* command_gate {nullptr};
     IOBufferMemoryDescriptor* input_report_buffer {nullptr};
