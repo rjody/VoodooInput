@@ -50,37 +50,111 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
 
     const VoodooInputTransducer* transducer = &multitouch_event.transducers[0];
 
-    // physical button
-    input_report->Button = transducer->isPhysicalButtonDown;
-    
-    // touch active
-
     // rotation check
-    
     UInt8 transform = engine->getTransformKey();
 
     // multitouch report id
     input_report->multitouch_report_id = 0x31; // Magic
-    
+
     // timestamp
     AbsoluteTime relative_timestamp = timestamp;
-    
     SUB_ABSOLUTETIME(&relative_timestamp, &start_timestamp);
-    
+
     UInt64 milli_timestamp;
-    
     absolutetime_to_nanoseconds(relative_timestamp, &milli_timestamp);
-    
     milli_timestamp /= 1000000;
-    
+
     input_report->timestamp_buffer[0] = (milli_timestamp << 0x3) | 0x4;
     input_report->timestamp_buffer[1] = (milli_timestamp >> 0x5) & 0xFF;
     input_report->timestamp_buffer[2] = (milli_timestamp >> 0xd) & 0xFF;
-    
+
+    // Count active valid fingers so 2+ finger scroll/gestures never trigger drag
+    int active_fingers = 0;
+    for (int k = 0; k < multitouch_event.contact_count; k++) {
+        const VoodooInputTransducer& tk = multitouch_event.transducers[k];
+        if (tk.isValid && tk.type != VoodooInputTransducerType::STYLUS &&
+            (tk.isTransducerActive || tk.isPhysicalButtonDown)) {
+            active_fingers++;
+        }
+    }
+
+    if (active_fingers == 1) {
+        const VoodooInputTransducer& primary = multitouch_event.transducers[0];
+        bool primary_active = primary.isValid && (primary.type != VoodooInputTransducerType::STYLUS) &&
+                              (primary.isTransducerActive || primary.isPhysicalButtonDown);
+        UInt32 cur_x = primary.currentCoordinates.x;
+        UInt32 cur_y = primary.currentCoordinates.y;
+
+        if (primary_active) {
+            if (!tap_drag_prev_active) {
+                UInt64 gap_ms = (milli_timestamp >= tap_drag_up_ms) ? (milli_timestamp - tap_drag_up_ms) : 0;
+                UInt32 dx = (cur_x >= tap_drag_start_x) ? (cur_x - tap_drag_start_x) : (tap_drag_start_x - cur_x);
+                UInt32 dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
+
+                if (tap_drag_had_first_tap && gap_ms <= 240 && dx <= 180 && dy <= 180) {
+                    tap_drag_armed = true;
+                    tap_drag_active = false;
+                    tap_drag_had_first_tap = false;
+                    tap_drag_down_ms = milli_timestamp;
+                    tap_drag_start_x = cur_x;
+                    tap_drag_start_y = cur_y;
+                } else {
+                    tap_drag_armed = false;
+                    tap_drag_active = false;
+                    tap_drag_had_first_tap = false;
+                    tap_drag_down_ms = milli_timestamp;
+                    tap_drag_start_x = cur_x;
+                    tap_drag_start_y = cur_y;
+                }
+            } else if (tap_drag_armed && !tap_drag_active) {
+                UInt64 second_hold_ms = (milli_timestamp >= tap_drag_down_ms) ? (milli_timestamp - tap_drag_down_ms) : 0;
+                UInt32 move_dx = (cur_x >= tap_drag_start_x) ? (cur_x - tap_drag_start_x) : (tap_drag_start_x - cur_x);
+                UInt32 move_dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
+                if (move_dx > 25 || move_dy > 25 || second_hold_ms >= 115) {
+                    tap_drag_active = true;
+                    tap_drag_armed = false;
+                }
+            }
+        } else {
+            tap_drag_active = false;
+            tap_drag_armed = false;
+            tap_drag_had_first_tap = false;
+        }
+        tap_drag_prev_active = primary_active;
+    } else if (active_fingers == 0) {
+        if (tap_drag_active || tap_drag_armed) {
+            tap_drag_active = false;
+            tap_drag_armed = false;
+            tap_drag_had_first_tap = false;
+        } else if (tap_drag_prev_active) {
+            UInt64 hold_ms = (milli_timestamp >= tap_drag_down_ms) ? (milli_timestamp - tap_drag_down_ms) : 0;
+            if (hold_ms > 15 && hold_ms <= 190) {
+                tap_drag_had_first_tap = true;
+                tap_drag_up_ms = milli_timestamp;
+            } else {
+                tap_drag_had_first_tap = false;
+            }
+        }
+
+        if (tap_drag_had_first_tap && milli_timestamp > tap_drag_up_ms && (milli_timestamp - tap_drag_up_ms) > 240) {
+            tap_drag_had_first_tap = false;
+        }
+        tap_drag_prev_active = false;
+    } else {
+        // 2+ fingers active (scroll, pinch, swipe): reset everything immediately
+        tap_drag_active = false;
+        tap_drag_armed = false;
+        tap_drag_had_first_tap = false;
+        tap_drag_prev_active = false;
+    }
+
+    // physical button + tap-and-a-half drag state
+    input_report->Button = (transducer->isPhysicalButtonDown || tap_drag_active) ? 1 : 0;
+
     // finger data
     bool input_active = input_report->Button;
     bool is_error_input_active = false;
-    
+
     for (int i = 0; i < multitouch_event.contact_count; i++) {
         const VoodooInputTransducer* transducer = &multitouch_event.transducers[i];
 
@@ -103,13 +177,13 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
         if (scaled_x < 1 && scaled_y >= MT2_MAX_Y) {
             is_error_input_active = true;
         }
-        
+
         if (transform) {
             if (transform & kIOFBSwapAxes) {
                 scaled_x = ((transducer->currentCoordinates.y * 1.0f) / engine->getLogicalMaxY()) * MT2_MAX_X;
                 scaled_y = ((transducer->currentCoordinates.x * 1.0f) / engine->getLogicalMaxX()) * MT2_MAX_Y;
             }
-            
+
             if (transform & kIOFBInvertX) {
                 scaled_x = MT2_MAX_X - scaled_x;
             }
@@ -134,11 +208,11 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             finger_data.Touch_Major = 20;
             finger_data.Touch_Minor = 20;
         }
-        
+
         if (input_report->Button) {
             finger_data.Pressure = 120;
         }
-        
+
         if (!transducer->isTransducerActive && !transducer->isPhysicalButtonDown) {
             finger_data.State = kTouchStateStop;
             finger_data.Size = 0x0;
@@ -149,7 +223,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
 
         finger_data.X = (SInt16)(scaled_x - (MT2_MAX_X / 2));
         finger_data.Y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
-        
+
         finger_data.Angle = 0x4; // pi/2
         finger_data.Identifier = touch_id + 1;
     }
@@ -166,7 +240,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
         input_report_buffer->setLength(total_report_len);
         sendReport();
     }
-    
+
     if (!input_active) {
         memset(touch_active, false, sizeof(touch_active));
 
