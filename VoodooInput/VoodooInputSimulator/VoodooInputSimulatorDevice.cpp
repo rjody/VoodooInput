@@ -100,8 +100,8 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             UInt32 dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
 
             if (tap_drag_had_first_tap && gap_ms <= 360 && dx <= 300 && dy <= 300) {
-                tap_drag_armed = false;
-                tap_drag_active = true;
+                tap_drag_armed = true;
+                tap_drag_active = false;
                 tap_drag_had_first_tap = false;
                 tap_drag_down_ms = milli_timestamp;
                 tap_drag_start_x = cur_x;
@@ -118,7 +118,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             UInt64 second_hold_ms = (milli_timestamp >= tap_drag_down_ms) ? (milli_timestamp - tap_drag_down_ms) : 0;
             UInt32 move_dx = (cur_x >= tap_drag_start_x) ? (cur_x - tap_drag_start_x) : (tap_drag_start_x - cur_x);
             UInt32 move_dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
-            if (move_dx > 12 || move_dy > 12 || second_hold_ms >= 50) {
+            if (move_dx > 6 || move_dy > 6 || second_hold_ms >= 35) {
                 tap_drag_active = true;
                 tap_drag_armed = false;
             }
@@ -161,18 +161,13 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
         tap_drag_prev_active = false;
         multi_finger_since_ms = 0;
     } else {
-        // Allow brief contact bounce while drag/armed is already in progress; reset on sustained multi-touch
-            if (multi_finger_since_ms == 0) {
-            multi_finger_since_ms = milli_timestamp;
-        }
-        UInt64 multi_ms = (milli_timestamp >= multi_finger_since_ms) ? (milli_timestamp - multi_finger_since_ms) : 0;
-        if (!tap_drag_active && !tap_drag_armed || multi_ms > 60) {
-            tap_drag_active = false;
-            tap_drag_armed = false;
-            tap_drag_had_first_tap = false;
-            tap_drag_prev_active = false;
-            multi_finger_since_ms = 0;
-        }
+        // Immediately release simulated tap-drag whenever 2 or more fingers are active
+        tap_drag_active = false;
+        tap_drag_armed = false;
+        tap_drag_had_first_tap = false;
+        tap_drag_prev_active = false;
+        tap_drag_release_ms = 0;
+        multi_finger_since_ms = 0;
     }
 
     // physical button + tap-and-a-half drag state
