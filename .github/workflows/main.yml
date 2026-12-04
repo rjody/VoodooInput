@@ -3,41 +3,40 @@ name: CI
 on:
   push:
     branches: [ master ]
-  pull_request:
   workflow_dispatch:
-  release:
-    types: [published]
-
-env:
-  PROJECT_TYPE: KEXT
 
 jobs:
   build:
-    name: Build
+    name: Build VoodooInput
     runs-on: macos-15
-    env:
-      JOB_TYPE: BUILD
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Checkout MacKernelSDK
+        uses: actions/checkout@v4
         with:
           repository: acidanthera/MacKernelSDK
           path: MacKernelSDK
-      - name: CI Bootstrap
+
+      - name: Build Release Kext
         run: |
-          src=$(/usr/bin/curl -Lfs https://raw.githubusercontent.com/acidanthera/ocbuild/master/ci-bootstrap.sh) && eval "$src" || exit 1
-      - run: xcodebuild -jobs 1 -configuration Debug
-      - run: xcodebuild -jobs 1 -configuration Release
-      - name: Upload to Artifacts
+          xcodebuild -project VoodooInput.xcodeproj \
+            -scheme VoodooInput \
+            -configuration Release \
+            MACOSX_DEPLOYMENT_TARGET=10.13 \
+            SYMROOT="$RUNNER_TEMP/build" \
+            build
+
+      - name: Package Kext
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp -R "$RUNNER_TEMP/build/Release/VoodooInput.kext" "$RUNNER_TEMP/out/"
+
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Artifacts
-          path: build/*/*.zip
-      - name: Upload to Release
-        if: github.event_name == 'release'
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: build/*/*.zip
-          tag: ${{ github.ref }}
-          file_glob: true
+          name: VoodooInput-Release-${{ github.sha }}
+          path: ${{ runner.temp }}/out/VoodooInput.kext
+          if-no-files-found: error
