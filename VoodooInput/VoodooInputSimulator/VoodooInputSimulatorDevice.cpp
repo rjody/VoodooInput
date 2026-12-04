@@ -38,6 +38,18 @@ void VoodooInputSimulatorDevice::sendReport() {
     handleReport(input_report_buffer, kIOHIDReportTypeInput);
 }
 
+static inline bool isPalmLikeContact(const VoodooInputTransducer& tk) {
+    if (!tk.isTransducerActive && !tk.isPhysicalButtonDown) {
+        return false;
+    }
+    if (tk.supportsPressure) {
+        if (tk.currentCoordinates.width > 1400 || tk.currentCoordinates.pressure > 240) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& multitouch_event) {
     AbsoluteTime timestamp = multitouch_event.timestamp;
 
@@ -75,6 +87,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     for (int k = 0; k < multitouch_event.contact_count; k++) {
         const VoodooInputTransducer& tk = multitouch_event.transducers[k];
         if (tk.isValid && tk.type != VoodooInputTransducerType::STYLUS &&
+            !isPalmLikeContact(tk) &&
             (tk.isTransducerActive || tk.isPhysicalButtonDown)) {
             active_fingers++;
         }
@@ -84,6 +97,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     for (int k = 0; k < multitouch_event.contact_count; k++) {
         const VoodooInputTransducer& tk = multitouch_event.transducers[k];
         if (tk.isValid && tk.type != VoodooInputTransducerType::STYLUS &&
+            !isPalmLikeContact(tk) &&
             (tk.isTransducerActive || tk.isPhysicalButtonDown)) {
             primary_ptr = &tk;
             break;
@@ -99,7 +113,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             UInt32 dx = (cur_x >= tap_drag_start_x) ? (cur_x - tap_drag_start_x) : (tap_drag_start_x - cur_x);
             UInt32 dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
 
-            if (tap_drag_had_first_tap && gap_ms <= 360 && dx <= 300 && dy <= 300) {
+            if (tap_drag_had_first_tap && gap_ms <= 105 && dx <= 120 && dy <= 120) {
                 tap_drag_armed = true;
                 tap_drag_active = false;
                 tap_drag_had_first_tap = false;
@@ -118,7 +132,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             UInt64 second_hold_ms = (milli_timestamp >= tap_drag_down_ms) ? (milli_timestamp - tap_drag_down_ms) : 0;
             UInt32 move_dx = (cur_x >= tap_drag_start_x) ? (cur_x - tap_drag_start_x) : (tap_drag_start_x - cur_x);
             UInt32 move_dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
-            if (move_dx > 6 || move_dy > 6 || second_hold_ms >= 35) {
+            if (move_dx > 28 || move_dy > 28 || second_hold_ms >= 130) {
                 tap_drag_active = true;
                 tap_drag_armed = false;
             }
@@ -147,7 +161,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             tap_drag_release_ms = 0;
         } else if (tap_drag_prev_active) {
             UInt64 hold_ms = (milli_timestamp >= tap_drag_down_ms) ? (milli_timestamp - tap_drag_down_ms) : 0;
-            if (hold_ms > 15 && hold_ms <= 190) {
+            if (hold_ms >= 50 && hold_ms <= 140) {
                 tap_drag_had_first_tap = true;
                 tap_drag_up_ms = milli_timestamp;
             } else {
@@ -155,7 +169,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             }
         }
 
-        if (tap_drag_had_first_tap && milli_timestamp > tap_drag_up_ms && (milli_timestamp - tap_drag_up_ms) > 360) {
+        if (tap_drag_had_first_tap && milli_timestamp > tap_drag_up_ms && (milli_timestamp - tap_drag_up_ms) > 105) {
             tap_drag_had_first_tap = false;
         }
         tap_drag_prev_active = false;
@@ -171,7 +185,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     }
 
     // physical button + tap-and-a-half drag state
-    input_report->Button = ((primary_ptr && primary_ptr->isPhysicalButtonDown) || tap_drag_active) ? 1 : 0;
+    input_report->Button = (active_fingers == 1 && ((primary_ptr && primary_ptr->isPhysicalButtonDown) || tap_drag_active)) ? 1 : 0;
 
     // finger data
     bool input_active = input_report->Button;
@@ -189,7 +203,9 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
 
         // in case the obtained id is greater than 14, usually 0~4 for common devices.
         UInt16 touch_id = transducer->secondaryId % 15;
-        input_active |= transducer->isTransducerActive;
+        bool palm_contact = isPalmLikeContact(*transducer);
+        bool effective_active = !palm_contact && (transducer->isTransducerActive || transducer->isPhysicalButtonDown);
+        input_active |= (!palm_contact && transducer->isTransducerActive);
 
         MAGIC_TRACKPAD_INPUT_REPORT_FINGER& finger_data = input_report->FINGERS[i];
 
@@ -214,8 +230,11 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             }
         }
 
-        finger_data.State = touch_active[touch_id] ? kTouchStateActive : kTouchStateStart;
-        touch_active[touch_id] = transducer->isTransducerActive || transducer->isPhysicalButtonDown;
+        bool active_now = effective_active && (touch_id < 16);
+        finger_data.State = (touch_id < 16 && touch_active[touch_id] && effective_active) ? kTouchStateActive : kTouchStateStart;
+        if (touch_id < 16) {
+            touch_active[touch_id] = effective_active;
+        }
 
         finger_data.Finger = transducer->fingerType;
 
@@ -235,7 +254,7 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             finger_data.Pressure = 120;
         }
 
-        if (!transducer->isTransducerActive && !transducer->isPhysicalButtonDown) {
+        if (!effective_active) {
             finger_data.State = kTouchStateStop;
             finger_data.Size = 0x0;
             finger_data.Pressure = 0x0;
@@ -243,8 +262,32 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             finger_data.Touch_Major = 0;
         }
 
-        finger_data.X = (SInt16)(scaled_x - (MT2_MAX_X / 2));
-        finger_data.Y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+        SInt16 raw_x = (SInt16)(scaled_x - (MT2_MAX_X / 2));
+        SInt16 raw_y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+        static SInt16 prev_out_x[16] = {0};
+        static SInt16 prev_out_y[16] = {0};
+        static bool has_prev_out[16] = {false};
+
+        if (effective_active && touch_id < 16) {
+            if (has_prev_out[touch_id]) {
+                int dx = (int)raw_x - (int)prev_out_x[touch_id];
+                int dy = (int)raw_y - (int)prev_out_y[touch_id];
+                if (dx != 0 && dx > -4 && dx < 4) {
+                    raw_x = (SInt16)(prev_out_x[touch_id] + (dx > 0 ? dx + 1 : dx - 1));
+                }
+                if (dy != 0 && dy > -4 && dy < 4) {
+                    raw_y = (SInt16)(prev_out_y[touch_id] + (dy > 0 ? dy + 1 : dy - 1));
+                }
+            }
+            prev_out_x[touch_id] = raw_x;
+            prev_out_y[touch_id] = raw_y;
+            has_prev_out[touch_id] = true;
+        } else if (touch_id < 16) {
+            has_prev_out[touch_id] = false;
+        }
+
+        finger_data.X = raw_x;
+        finger_data.Y = raw_y;
 
         finger_data.Angle = 0x4; // pi/2
         finger_data.Identifier = touch_id + 1;
