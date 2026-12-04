@@ -100,8 +100,8 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             UInt32 dy = (cur_y >= tap_drag_start_y) ? (cur_y - tap_drag_start_y) : (tap_drag_start_y - cur_y);
 
             if (tap_drag_had_first_tap && gap_ms <= 360 && dx <= 300 && dy <= 300) {
-                tap_drag_armed = true;
-                tap_drag_active = false;
+                tap_drag_armed = false;
+                tap_drag_active = true;
                 tap_drag_had_first_tap = false;
                 tap_drag_down_ms = milli_timestamp;
                 tap_drag_start_x = cur_x;
