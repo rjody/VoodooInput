@@ -126,7 +126,17 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
         tap_drag_prev_active = (primary_ptr != nullptr);
         tap_drag_release_ms = 0;
     } else if (active_fingers == 0) {
-        if (tap_drag_active || tap_drag_armed) {
+        if (tap_drag_active) {
+            if (tap_drag_release_ms == 0) {
+                tap_drag_release_ms = milli_timestamp;
+            }
+            UInt64 hold_release_ms = (milli_timestamp >= tap_drag_release_ms) ? (milli_timestamp - tap_drag_release_ms) : 0;
+            if (hold_release_ms > 650) {
+                tap_drag_active = false;
+                tap_drag_armed = false;
+                tap_drag_release_ms = 0;
+            }
+        } else if (tap_drag_armed) {
             tap_drag_active = false;
             tap_drag_armed = false;
             tap_drag_release_ms = 0;
