@@ -147,8 +147,36 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             finger_data.Touch_Major = 0;
         }
 
-        finger_data.X = (SInt16)(scaled_x - (MT2_MAX_X / 2));
-        finger_data.Y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+        SInt16 out_x = (SInt16)(scaled_x - (MT2_MAX_X / 2));
+        SInt16 out_y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+
+        static SInt16 prev_x[16] = {0};
+        static SInt16 prev_y[16] = {0};
+        static bool has_prev[16] = {false};
+
+        if (multitouch_event.contact_count == 1 && transducer->isTransducerActive && touch_id < 16) {
+            if (has_prev[touch_id]) {
+                int dx = (int)out_x - (int)prev_x[touch_id];
+                int dy = (int)out_y - (int)prev_y[touch_id];
+                bool both_micro = (dx != 0 && dy != 0 && dx > -4 && dx < 4 && dy > -4 && dy < 4);
+                if (!both_micro) {
+                    if (dx != 0 && dx > -4 && dx < 4) {
+                        out_x = (SInt16)(prev_x[touch_id] + (dx > 0 ? dx + 1 : dx - 1));
+                    }
+                    if (dy != 0 && dy > -4 && dy < 4) {
+                        out_y = (SInt16)(prev_y[touch_id] + (dy > 0 ? dy + 1 : dy - 1));
+                    }
+                }
+            }
+            prev_x[touch_id] = out_x;
+            prev_y[touch_id] = out_y;
+            has_prev[touch_id] = true;
+        } else if (touch_id < 16) {
+            has_prev[touch_id] = false;
+        }
+
+        finger_data.X = out_x;
+        finger_data.Y = out_y;
         
         finger_data.Angle = 0x4; // pi/2
         finger_data.Identifier = touch_id + 1;
