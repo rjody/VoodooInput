@@ -71,9 +71,9 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     static SInt32 first_tap_y = 0;
     static bool tap_drag_active = false;
 
-    const uint64_t max_tap_hold_ns = 185000000ULL; // 150 ms
-    const uint64_t max_tap_gap_ns  = 240000000ULL; // 190 ms
-    const SInt32 max_tap_drift     = 140;
+    const uint64_t max_tap_hold_ns = 150000000ULL; // 150 ms
+    const uint64_t max_tap_gap_ns  = 200000000ULL; // 190 ms
+    const SInt32 max_tap_drift     = 240;
 
     const VoodooInputTransducer& primary = multitouch_event.transducers[0];
     bool single_active = (multitouch_event.contact_count == 1 &&
