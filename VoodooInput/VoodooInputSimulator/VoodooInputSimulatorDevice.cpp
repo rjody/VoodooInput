@@ -71,8 +71,8 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     static SInt32 first_tap_y = 0;
     static bool tap_drag_active = false;
 
-    const uint64_t max_tap_hold_ns = 150000000ULL; // 150 ms
-    const uint64_t max_tap_gap_ns  = 190000000ULL; // 190 ms
+    const uint64_t max_tap_hold_ns = 185000000ULL; // 150 ms
+    const uint64_t max_tap_gap_ns  = 240000000ULL; // 190 ms
     const SInt32 max_tap_drift     = 140;
 
     const VoodooInputTransducer& primary = multitouch_event.transducers[0];
@@ -210,32 +210,66 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
             finger_data.Touch_Major = 0;
         }
 
-        SInt16 out_x = (SInt16)(scaled_x - (MT2_MAX_X / 2));
-        SInt16 out_y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+        SInt16 raw_x = (SInt16)(scaled_x - (MT2_MAX_X / 2));
+        SInt16 raw_y = (SInt16)(scaled_y - (MT2_MAX_Y / 2)) * -1;
+        SInt16 out_x = raw_x;
+        SInt16 out_y = raw_y;
 
-        static SInt16 prev_x[16] = {0};
-        static SInt16 prev_y[16] = {0};
+        static SInt16 prev_raw_x[16] = {0};
+        static SInt16 prev_raw_y[16] = {0};
+        static SInt32 nudged_x[16] = {0};
+        static SInt32 nudged_y[16] = {0};
+        static SInt32 frac_x[16] = {0};
+        static SInt32 frac_y[16] = {0};
         static bool has_prev[16] = {false};
 
         if (multitouch_event.contact_count == 1 && transducer->isTransducerActive && touch_id < 16) {
-            if (has_prev[touch_id]) {
-                int dx = (int)out_x - (int)prev_x[touch_id];
-                int dy = (int)out_y - (int)prev_y[touch_id];
-                bool both_micro = (dx != 0 && dy != 0 && dx > -4 && dx < 4 && dy > -4 && dy < 4);
-                if (!both_micro) {
-                    if (dx != 0 && dx > -4 && dx < 4) {
-                        out_x = (SInt16)(prev_x[touch_id] + (dx > 0 ? dx + 1 : dx - 1));
-                    }
-                    if (dy != 0 && dy > -4 && dy < 4) {
-                        out_y = (SInt16)(prev_y[touch_id] + (dy > 0 ? dy + 1 : dy - 1));
-                    }
+            if (!has_prev[touch_id]) {
+                prev_raw_x[touch_id] = raw_x;
+                prev_raw_y[touch_id] = raw_y;
+                nudged_x[touch_id] = raw_x;
+                nudged_y[touch_id] = raw_y;
+                frac_x[touch_id] = 0;
+                frac_y[touch_id] = 0;
+                has_prev[touch_id] = true;
+            } else {
+                SInt32 dx = (SInt32)raw_x - (SInt32)prev_raw_x[touch_id];
+                SInt32 dy = (SInt32)raw_y - (SInt32)prev_raw_y[touch_id];
+                prev_raw_x[touch_id] = raw_x;
+                prev_raw_y[touch_id] = raw_y;
+
+                nudged_x[touch_id] += dx;
+                nudged_y[touch_id] += dy;
+
+                SInt32 adx = dx < 0 ? -dx : dx;
+                SInt32 ady = dy < 0 ? -dy : dy;
+
+                // Dorongan 300/256 (~1.17x) untuk gerak mikro/pelan (1..4)
+                if (adx > 0 && adx <= 4) {
+                    frac_x[touch_id] += (dx > 0 ? 300 : -300);
                 }
+                if (ady > 0 && ady <= 4) {
+                    frac_y[touch_id] += (dy > 0 ? 300 : -300);
+                }
+
+                if (frac_x[touch_id] >= 256 || frac_x[touch_id] <= -256) {
+                    SInt32 qx = frac_x[touch_id] / 256;
+                    nudged_x[touch_id] += qx;
+                    frac_x[touch_id] -= qx * 256;
+                }
+                if (frac_y[touch_id] >= 256 || frac_y[touch_id] <= -256) {
+                    SInt32 qy = frac_y[touch_id] / 256;
+                    nudged_y[touch_id] += qy;
+                    frac_y[touch_id] -= qy * 256;
+                }
+
+                out_x = (SInt16)nudged_x[touch_id];
+                out_y = (SInt16)nudged_y[touch_id];
             }
-            prev_x[touch_id] = out_x;
-            prev_y[touch_id] = out_y;
-            has_prev[touch_id] = true;
         } else if (touch_id < 16) {
             has_prev[touch_id] = false;
+            frac_x[touch_id] = 0;
+            frac_y[touch_id] = 0;
         }
 
         finger_data.X = out_x;
