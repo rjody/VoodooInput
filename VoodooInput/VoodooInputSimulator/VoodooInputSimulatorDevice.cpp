@@ -64,28 +64,36 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
     absolutetime_to_nanoseconds(timestamp, &now_ns);
 
     static bool prev_single_active = false;
-    static bool has_first_tap = false;
-    static uint64_t first_tap_down_ns = 0;
-    static uint64_t first_tap_up_ns = 0;
-    static SInt32 first_tap_x = 0;
-    static SInt32 first_tap_y = 0;
-    static bool tap_drag_active = false;
+static bool has_first_tap = false;
+static uint64_t first_tap_down_ns = 0;
+static uint64_t first_tap_up_ns = 0;
+static uint64_t drag_lost_ns = 0;
+static SInt32 first_tap_x = 0;
+static SInt32 first_tap_y = 0;
+static bool tap_drag_active = false;
 
-    const uint64_t max_tap_hold_ns = 150000000ULL; // 150 ms
-    const uint64_t max_tap_gap_ns  = 200000000ULL; // 190 ms
-    const SInt32 max_tap_drift     = 240;
+const uint64_t max_tap_hold_ns       = 160000000ULL; // 160 ms
+const uint64_t max_tap_gap_ns        = 200000000ULL; // 200 ms
+const uint64_t drag_release_grace_ns = 45000000ULL;  // 45 ms grace during active drag
+const SInt32 max_tap_drift           = 150;
 
-    const VoodooInputTransducer& primary = multitouch_event.transducers[0];
-    bool single_active = (multitouch_event.contact_count == 1 &&
-                          primary.isTransducerActive &&
-                          primary.type != VoodooInputTransducerType::STYLUS &&
-                          !primary.isPhysicalButtonDown);
+const VoodooInputTransducer& primary = multitouch_event.transducers[0];
+bool single_active = (multitouch_event.contact_count == 1 &&
+                      primary.isTransducerActive &&
+                      primary.type != VoodooInputTransducerType::STYLUS &&
+                      !primary.isPhysicalButtonDown);
 
-    if (multitouch_event.contact_count > 1) {
+if (multitouch_event.contact_count > 1) {
+    tap_drag_active = false;
+    drag_lost_ns = 0;
+    has_first_tap = false;
+    prev_single_active = false;
+} else if (single_active && !prev_single_active) {
+    if (tap_drag_active && drag_lost_ns != 0 && (now_ns - drag_lost_ns) <= drag_release_grace_ns) {
+        drag_lost_ns = 0;
+    } else {
         tap_drag_active = false;
-        has_first_tap = false;
-        prev_single_active = false;
-    } else if (single_active && !prev_single_active) {
+        drag_lost_ns = 0;
         if (has_first_tap && (now_ns - first_tap_up_ns) <= max_tap_gap_ns) {
             SInt32 dx = primary.currentCoordinates.x - first_tap_x;
             SInt32 dy = primary.currentCoordinates.y - first_tap_y;
@@ -95,28 +103,34 @@ void VoodooInputSimulatorDevice::constructReportGated(const VoodooInputEvent& mu
                 tap_drag_active = true;
             }
         }
-        has_first_tap = false;
-        first_tap_down_ns = now_ns;
-        first_tap_x = primary.currentCoordinates.x;
-        first_tap_y = primary.currentCoordinates.y;
-        prev_single_active = true;
-    } else if (!single_active && prev_single_active) {
-        if (tap_drag_active) {
-            tap_drag_active = false;
-            has_first_tap = false;
-        } else if ((now_ns - first_tap_down_ns) <= max_tap_hold_ns) {
-            first_tap_up_ns = now_ns;
-            has_first_tap = true;
-        } else {
-            has_first_tap = false;
-        }
-        prev_single_active = false;
-    } else if (!single_active) {
-        tap_drag_active = false;
-        if (has_first_tap && (now_ns - first_tap_up_ns) > max_tap_gap_ns) {
-            has_first_tap = false;
-        }
     }
+    has_first_tap = false;
+    first_tap_down_ns = now_ns;
+    first_tap_x = primary.currentCoordinates.x;
+    first_tap_y = primary.currentCoordinates.y;
+    prev_single_active = true;
+} else if (single_active && prev_single_active) {
+    drag_lost_ns = 0;
+} else if (!single_active && prev_single_active) {
+    if (tap_drag_active) {
+        drag_lost_ns = now_ns;
+    } else if ((now_ns - first_tap_down_ns) <= max_tap_hold_ns) {
+        first_tap_up_ns = now_ns;
+        has_first_tap = true;
+    } else {
+        has_first_tap = false;
+    }
+    prev_single_active = false;
+} else if (!single_active) {
+    if (tap_drag_active && drag_lost_ns != 0 && (now_ns - drag_lost_ns) > drag_release_grace_ns) {
+        tap_drag_active = false;
+        drag_lost_ns = 0;
+        has_first_tap = false;
+    }
+    if (has_first_tap && (now_ns - first_tap_up_ns) > max_tap_gap_ns) {
+        has_first_tap = false;
+    }
+}
 
     if (tap_drag_active) {
         input_report->Button = 1;
